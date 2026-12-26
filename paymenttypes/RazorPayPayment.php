@@ -202,6 +202,28 @@ class RazorPayPayment extends GatewayBase
                 throw new ApplicationException('Payment verification failed');
             }
 
+            // A valid signature proves payment for some order, confirm it was this invoice
+            $response = Http::withBasicAuth($host->key_id, $host->key_secret)
+                ->get($this->getApiEndpoint("/v1/orders/{$orderId}"));
+
+            if (!$response->successful()) {
+                $errorDescription = $response->json('error.description', 'Unknown error');
+                $invoice->logPaymentAttempt(
+                    $errorDescription,
+                    false, $requestData, $response->json() ?: [], ''
+                );
+                throw new ApplicationException('Payment verification failed');
+            }
+
+            if ($response->json('receipt') !== $invoice->getUniqueId()) {
+                throw new ApplicationException('Invalid invoice number');
+            }
+
+            $totals = $invoice->getTotalDetails();
+            if (($matchedValue = $response->json('amount')) !== (int) $totals['amount_due']) {
+                throw new ApplicationException('Invalid invoice total - order total received is: ' . e($matchedValue));
+            }
+
             $invoice->logPaymentAttempt(
                 "Payment Verified: {$paymentId}",
                 true, $requestData, [], ''
